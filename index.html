@@ -63,8 +63,14 @@
   .actions { display: flex; gap: 8px; margin-top: 10px; }
   .actions button { flex: 1; border: 0; border-radius: 8px; padding: 10px; background: var(--card); color: var(--fg); font-size: 15px; font-weight: 600; }
   .actions button.primary { background: var(--accent); color: var(--accent-fg); }
-  .day { margin-top: 22px; padding-bottom: 6px; border-bottom: 2px solid var(--fg); }
-  .day b { font-size: 17px; }
+  .day { margin-top: 24px; padding-bottom: 6px; border-bottom: 2px solid var(--fg); font-size: 21px; font-weight: 700; }
+  .hx { padding: 12px 0 6px; border-bottom: 1px solid var(--line); }
+  .hx-name { font-size: 16px; font-weight: 700; margin-bottom: 2px; }
+  .hset { display: flex; align-items: center; width: 100%; border: 0; background: transparent; color: var(--fg);
+    text-align: left; padding: 7px 0; font-size: 15px; }
+  .hset .info { flex: 1; min-width: 0; }
+  .hset .num { color: var(--muted); display: inline-block; width: 22px; }
+  .hset .go { font-size: 18px; }
   .set { display: flex; align-items: center; width: 100%; border: 0; border-bottom: 1px solid var(--line);
     background: transparent; color: var(--fg); text-align: left; padding: 12px 0; font-size: 16px; }
   .set .info { flex: 1; min-width: 0; }
@@ -124,7 +130,7 @@
 const LB_PER_KG = 2.20462;
 const DAY = 864e5;
 const DEFAULT_EXERCISES = ['Squat', 'Bench Press', 'Deadlift', 'Overhead Press', 'Power Clean'];
-const RPES = ['6', '6.5', '7', '7.5', '8', '8.5', '9', '9.5', '10'];
+const RPES = ['6', '7', '8', '9', '10'];
 
 function lsGet(k, d) {
   try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; }
@@ -198,13 +204,13 @@ const state = {
   pct: lsGet('pct', {}),
   tms: lsGet('tms', {}),
   templates: lsGet('templates', []),
-  workout: lsGet('workout', null),
+  workout: null,
   restDefault: lsGet('restDefault', 0),
   lastBackup: lsGet('lastBackup', null),
   hEx: 'All', hDate: 'all', hDay: '',
   restEnd: null,
 };
-const TABS = ['Log', 'History', 'Records', 'Plans', 'Settings'];
+const TABS = ['Log', 'History', 'Records', 'Settings'];
 const main = document.getElementById('main');
 
 function toast(msg) {
@@ -219,8 +225,9 @@ function selectHTML(id, names, selected, extra) {
     `<option value="${esc(n)}"${same(selected, n) ? ' selected' : ''}>${esc(n)}</option>`).join('') + (extra || '') + '</select>';
 }
 function rpeSelect(id, selected, blankLabel) {
+  const list = selected && !RPES.includes(String(selected)) ? RPES.concat(String(selected)).sort((a, b) => a - b) : RPES;
   return `<select id="${id}"><option value="">${blankLabel}</option>` +
-    RPES.map(r => `<option value="${r}"${String(selected) === r ? ' selected' : ''}>RPE ${r}</option>`).join('') + '</select>';
+    list.map(r => `<option value="${r}"${String(selected) === r ? ' selected' : ''}>RPE ${r}</option>`).join('') + '</select>';
 }
 
 function renderNav() {
@@ -309,12 +316,6 @@ function renderLog() {
   if (!state.custom && !names.some(n => same(n, state.exercise))) state.exercise = names[0];
   const last = state.custom ? null : lastSet(state.exercise);
   main.innerHTML = `
-    ${backupDue(lifts) ? `
-      <div class="notice">
-        <b>Time to back up</b>
-        <div class="muted">${state.lastBackup ? 'Last backup was ' + daysAgo(state.lastBackup) : 'You haven’t backed up yet'}. Your lifts only live on this phone.</div>
-        <button class="btn" data-act="backup" style="margin:10px 0 0">Back up now</button>
-      </div>` : ''}
     <h1>${s ? 'Workout' : 'Log a lift'}</h1>
     ${s ? workoutHTML(s) : ''}
     <label class="lbl" for="exSel">Exercise</label>
@@ -332,7 +333,6 @@ function renderLog() {
       <input id="note" placeholder="Note (optional)" value="${esc(state.note)}" autocomplete="off">
     </div>
     <button class="btn" id="save">Save set</button>
-    ${last && !state.custom ? `<button class="btn secondary" data-act="repeat">Repeat last: ${toDisplay(last.weight, u)} ${u} × ${last.reps}</button>` : ''}
     <div class="timer">
       <b>Rest timer</b>
       ${state.restDefault ? `<div class="muted">Starts automatically after each set (${labelRest(state.restDefault)}). Change in Settings.</div>` : ''}
@@ -435,13 +435,24 @@ function renderHistory() {
     if (!g || g.k !== k) { g = { k, date: l.date, sets: [] }; groups.push(g); }
     g.sets.push(l);
   });
-  const summary = sets => {
-    const counts = [];
-    sets.slice().reverse().forEach(l => {
-      const c = counts.find(x => same(x.n, l.exercise));
-      if (c) c.c++; else counts.push({ n: l.exercise, c: 1 });
+  const u = state.unit;
+  const exerciseBlocks = sets => {
+    const blocks = [];
+    sets.slice().reverse().forEach(l => {   // oldest first within the day
+      let b = blocks.find(x => same(x.name, l.exercise));
+      if (!b) { b = { name: l.exercise, sets: [] }; blocks.push(b); }
+      b.sets.push(l);
     });
-    return counts.map(c => `${esc(c.n)} ${c.c} set${c.c > 1 ? 's' : ''}`).join(' · ');
+    return blocks.map(b => `
+      <div class="hx">
+        <div class="hx-name">${esc(b.name)}</div>
+        ${b.sets.map((l, i) => `
+          <button class="hset" data-edit="${esc(l.id)}">
+            <span class="info"><span class="num">${i + 1}.</span>${toDisplay(l.weight, u)} ${u} × ${l.reps}${l.rpe ? ' · RPE ' + esc(l.rpe) : ''}
+              ${l.note ? `<span class="muted" style="display:block; margin-left:22px">“${esc(l.note)}”</span>` : ''}</span>
+            <span class="go">›</span>
+          </button>`).join('')}
+      </div>`).join('');
   };
   const dateOpts = [['all', 'All dates'], ['today', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['day', 'Pick a date…']];
   const filtered = state.hEx !== 'All' || state.hDate !== 'all';
@@ -455,8 +466,8 @@ function renderHistory() {
     ${state.hDate === 'day' ? `<input type="date" id="hDay" value="${esc(state.hDay)}">` : ''}
     <p class="muted">Showing ${shown.length} of ${lifts.length} sets${filtered ? ` · <button class="link" data-act="hclear">Clear filters</button>` : ''} · Tap a set to edit it</p>
     ${groups.length ? groups.map(g => `
-      <div class="day"><b>${fmtDay(g.date)}</b><div class="muted">${summary(g.sets)}</div></div>
-      ${g.sets.map(l => setRowHTML(l, true, false)).join('')}`).join('')
+      <div class="day">${fmtDay(g.date)}</div>
+      ${exerciseBlocks(g.sets)}`).join('')
       : `<p class="muted">${lifts.length ? 'No sets match these filters.' : 'No lifts logged yet.'}</p>`}`;
   document.getElementById('hEx').onchange = e => { state.hEx = e.target.value; render(); };
   document.getElementById('hDate').onchange = e => {
@@ -596,7 +607,7 @@ function renderDetail() {
     <h2>Training max</h2>
     <div class="tm">
       <div class="pct-top"><span>${tm ? `<b>${toDisplay(tm, u)} ${u}</b>` : 'Not set'}</span>${tm ? '<button class="link" data-act="tmclear">Clear</button>' : ''}</div>
-      <div class="muted">Optional. When set, the slider and your plans use it instead of your estimated max.</div>
+      <div class="muted">Optional. When set, the slider uses it instead of your estimated max.</div>
       <div class="two" style="margin-top:10px; align-items:flex-start">
         <input id="tmIn" inputmode="decimal" placeholder="Training max (${u})" value="${tm ? toDisplay(tm, u) : ''}" style="background:var(--bg)">
         <button class="btn" data-act="tmsave" style="margin:0">Save</button>
@@ -708,7 +719,7 @@ function renderSettings() {
       ${[0, 60, 90, 120, 180].map(t => `<button class="chip${state.restDefault === t ? ' on' : ''}" data-restdef="${t}">${t ? labelRest(t) : 'Off'}</button>`).join('')}
     </div>
     <h2>Backup (${count} sets saved)</h2>
-    <p class="muted">Includes your lifts, plans and training maxes. ${state.lastBackup ? 'Last backup: ' + daysAgo(state.lastBackup) + '.' : 'No backup yet.'} Save it to Notes or email it to yourself.</p>
+    <p class="muted">Includes your lifts and training maxes. ${state.lastBackup ? 'Last backup: ' + daysAgo(state.lastBackup) + '.' : 'No backup yet.'} Save it to Notes or email it to yourself.</p>
     <button class="btn" data-act="backup" style="margin-top:10px">Back up my data</button>
     <h2>Restore</h2>
     <p class="muted">Paste a backup here. This adds lifts and plans and never deletes any.</p>
@@ -822,7 +833,6 @@ main.addEventListener('click', e => {
   if (d.restdef !== undefined) { state.restDefault = parseInt(d.restdef, 10); lsSet('restDefault', state.restDefault); render(); return; }
 
   switch (act) {
-    case 'repeat': saveLift(true); break;
     case 'skipset': case 'nextex': {
       syncLog();
       const finished = advanceWorkout(act === 'nextex');
@@ -894,7 +904,7 @@ function render() {
   else ({ Log: renderLog, History: renderHistory, Records: renderRecords, Plans: renderPlans, Settings: renderSettings })[state.tab]();
   tick();
 }
-if (state.workout) loadStep();
+lsSet('workout', null);
 render();
 
 // ================= Offline support =================
