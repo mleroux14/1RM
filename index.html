@@ -57,13 +57,38 @@
   .timer .chip { background: var(--bg); border-color: transparent; font-weight: 600; }
   .chart { display: flex; align-items: flex-end; height: 230px; gap: 4px; margin: 16px 0 8px; }
   .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
-  .bar { width: 80%; background: var(--accent); border-radius: 4px; }
+  .bar { width: 80%; max-width: 44px; background: var(--accent); border-radius: 4px; }
   .bar-val { font-size: 10px; color: var(--muted); margin-bottom: 2px; }
   .bar-lbl { font-size: 9px; color: var(--muted); margin-top: 4px; }
   .banner { background: var(--accent); color: var(--accent-fg); text-align: center; padding: 6px; font-weight: 600; }
   .toast { position: fixed; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 12px);
     background: var(--accent); color: var(--accent-fg); padding: 14px 16px; border-radius: 12px;
     font-weight: 600; text-align: center; box-shadow: 0 6px 24px rgba(0,0,0,.25); z-index: 10; }
+  .card { padding: 14px 0 18px; border-bottom: 1px solid var(--line); }
+  .rec-head { display: flex; align-items: center; width: 100%; border: 0; background: transparent;
+    color: var(--fg); padding: 0; text-align: left; font-size: 16px; }
+  .rec-head .info { flex: 1; }
+  .rec-head b { font-size: 19px; display: block; margin-bottom: 2px; }
+  .rec-head .go { color: var(--muted); font-size: 26px; padding-left: 10px; }
+  .pct { margin-top: 12px; background: var(--card); border-radius: 12px; padding: 12px 14px; }
+  .pct-top { display: flex; justify-content: space-between; align-items: baseline; }
+  .pct-num { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .pct-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 34px; padding: 0;
+    margin: 6px 0 0; border: 0; background: transparent; }
+  input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--line); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -11px;
+    border-radius: 50%; background: var(--accent); border: 3px solid var(--bg); box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line); }
+  input[type=range]::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); border: 0; }
+  .ticks { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); padding: 0 4px; }
+  .quick { display: flex; gap: 6px; margin-top: 10px; }
+  .quick button { flex: 1; border: 0; border-radius: 8px; padding: 8px 0; background: var(--bg); color: var(--fg);
+    font-size: 14px; font-weight: 600; }
+  .filters { display: flex; gap: 10px; }
+  .filters > div { flex: 1; min-width: 0; }
+  .back { border: 0; background: transparent; color: var(--fg); font-size: 17px; padding: 0; margin-bottom: 8px; }
+  .link { border: 0; background: transparent; color: var(--muted); text-decoration: underline; font-size: 14px; padding: 0; }
   nav { display: flex; border-top: 1px solid var(--line); background: var(--bg);
     padding: 8px 0 calc(env(safe-area-inset-bottom) + 8px); }
   nav button { flex: 1; border: 0; background: transparent; color: var(--muted); font-size: 13px; padding: 6px 0; }
@@ -93,6 +118,8 @@ function loadUnit() {
   try { return localStorage.getItem('unit') === 'kg' ? 'kg' : 'lbs'; } catch (e) { return 'lbs'; }
 }
 function saveUnit(u) { try { localStorage.setItem('unit', u); } catch (e) {} }
+function loadPct() { try { return JSON.parse(localStorage.getItem('pct')) || {}; } catch (e) { return {}; } }
+function savePct() { try { localStorage.setItem('pct', JSON.stringify(state.pct)); } catch (e) {} }
 
 function estimate1RM(w, r) { return r <= 1 ? w : w * (1 + r / 30); }
 function toDisplay(lbs, unit) {
@@ -126,11 +153,15 @@ const state = {
   unit: loadUnit(),
   exercise: '',
   weight: '',
-  progressExercise: null,
   custom: false,
+  detail: null,
+  pct: loadPct(),
+  hEx: 'All',
+  hDate: 'all',
+  hDay: '',
   restEnd: null,
 };
-const TABS = ['Log', 'History', 'Records', 'Progress', 'Settings'];
+const TABS = ['Log', 'History', 'Records', 'Settings'];
 const main = document.getElementById('main');
 
 function toast(msg) {
@@ -147,7 +178,7 @@ function renderNav() {
 }
 document.getElementById('nav').addEventListener('click', e => {
   const t = e.target.dataset.tab;
-  if (t) { state.tab = t; render(); }
+  if (t) { state.tab = t; state.detail = null; main.scrollTop = 0; render(); }
 });
 
 function chipsHTML(names, selected, action, wrap) {
@@ -219,57 +250,159 @@ function saveLift() {
   }
 }
 
+function dayKey(d) {
+  const x = new Date(d);
+  return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+}
+
+function filteredHistory(lifts) {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return lifts.filter(l => {
+    if (state.hEx !== 'All' && l.exercise.toLowerCase() !== state.hEx.toLowerCase()) return false;
+    const t = new Date(l.date).getTime();
+    if (state.hDate === 'today') return t >= startOfToday;
+    if (state.hDate === '7') return t >= startOfToday - 6 * 864e5;
+    if (state.hDate === '30') return t >= startOfToday - 29 * 864e5;
+    if (state.hDate === '90') return t >= startOfToday - 89 * 864e5;
+    if (state.hDate === 'day') return !state.hDay || dayKey(l.date) === state.hDay;
+    return true;
+  });
+}
+
 function renderHistory() {
   const u = state.unit, lifts = loadLifts();
-  main.innerHTML = `<h1>History</h1>` + (lifts.length ? lifts.map(l => `
+  const used = exerciseNames(lifts).filter(n => lifts.some(l => l.exercise.toLowerCase() === n.toLowerCase()));
+  if (state.hEx !== 'All' && !used.some(n => n.toLowerCase() === state.hEx.toLowerCase())) state.hEx = 'All';
+  const shown = filteredHistory(lifts);
+  const dateOpts = [['all', 'All dates'], ['today', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['day', 'Pick a date…']];
+  const filtered = state.hEx !== 'All' || state.hDate !== 'all';
+  main.innerHTML = `
+    <h1>History</h1>
+    <div class="filters">
+      <div>
+        <label class="lbl" for="hEx">Exercise</label>
+        ${selectHTML('hEx', ['All'].concat(used), state.hEx)}
+      </div>
+      <div>
+        <label class="lbl" for="hDate">Date</label>
+        <select id="hDate">${dateOpts.map(([v, t]) => `<option value="${v}"${state.hDate === v ? ' selected' : ''}>${t}</option>`).join('')}</select>
+      </div>
+    </div>
+    ${state.hDate === 'day' ? `<input type="date" id="hDay" value="${esc(state.hDay)}">` : ''}
+    <p class="muted">Showing ${shown.length} of ${lifts.length} lifts
+      ${filtered ? ` · <button class="link" id="hClear">Clear filters</button>` : ''}</p>
+    ${shown.length ? shown.map(l => `
     <div class="row">
       <button class="del" data-del="${esc(l.id)}">Delete</button>
       <b>${esc(l.exercise)}</b>
       ${toDisplay(l.weight, u)} ${u} × ${l.reps} (est. max ${toDisplay(estimate1RM(l.weight, l.reps), u)})
       <div class="muted">${new Date(l.date).toLocaleDateString()}</div>
-    </div>`).join('') : `<p class="muted">No lifts logged yet.</p>`);
+    </div>`).join('') : `<p class="muted">${lifts.length ? 'No lifts match these filters.' : 'No lifts logged yet.'}</p>`}`;
+  document.getElementById('hEx').onchange = e => { state.hEx = e.target.value; render(); };
+  document.getElementById('hDate').onchange = e => {
+    state.hDate = e.target.value;
+    if (state.hDate === 'day' && !state.hDay) state.hDay = dayKey(new Date());
+    render();
+  };
+  const day = document.getElementById('hDay');
+  if (day) day.onchange = () => { state.hDay = day.value; render(); };
+  const clr = document.getElementById('hClear');
+  if (clr) clr.onclick = () => { state.hEx = 'All'; state.hDate = 'all'; render(); };
 }
 
+// ---------- Percent-of-max slider ----------
+function roundPlate(v, unit) {
+  const step = unit === 'kg' ? 2.5 : 5;
+  return Math.round(v / step) * step;
+}
+function pctText(e1rmLbs, pct, unit) {
+  const v = toDisplay(e1rmLbs * pct / 100, unit);
+  return { exact: v, plate: roundPlate(v, unit) };
+}
+function sliderHTML(key, e1rmLbs) {
+  const u = state.unit;
+  const pct = state.pct[key] !== undefined ? state.pct[key] : 70;
+  const t = pctText(e1rmLbs, pct, u);
+  return `
+    <div class="pct" data-key="${esc(key)}" data-max="${e1rmLbs}">
+      <div class="pct-top">
+        <span class="pct-num"><span class="pn">${pct}</span>%</span>
+        <span class="pct-val"><span class="pv">${t.exact}</span> ${u}</span>
+      </div>
+      <div class="muted" style="text-align:right">Load to nearest ${u === 'kg' ? '2.5 kg' : '5 lbs'}: <b class="pl">${t.plate}</b></div>
+      <input type="range" min="0" max="100" step="5" value="${pct}" aria-label="Percent of max">
+      <div class="ticks"><span>0%</span><span>25%</span><span>50%</span><span>75%</span><span>100%</span></div>
+      <div class="quick">${[60, 70, 80, 85, 90].map(q => `<button data-q="${q}">${q}%</button>`).join('')}</div>
+    </div>`;
+}
+function updateSlider(box, pct) {
+  const u = state.unit, max = parseFloat(box.dataset.max), t = pctText(max, pct, u);
+  box.querySelector('.pn').textContent = pct;
+  box.querySelector('.pv').textContent = t.exact;
+  box.querySelector('.pl').textContent = t.plate;
+  box.querySelector('input[type=range]').value = pct;
+  state.pct[box.dataset.key] = pct;
+}
+main.addEventListener('input', e => {
+  if (e.target.type !== 'range') return;
+  updateSlider(e.target.closest('.pct'), parseInt(e.target.value, 10));
+});
+main.addEventListener('change', e => { if (e.target.type === 'range') savePct(); });
+
+// ---------- Records ----------
 function renderRecords() {
+  if (state.detail) { renderDetail(); return; }
   const u = state.unit;
   const recs = Object.values(bestByExercise(loadLifts())).sort((a, b) => b.e1rm - a.e1rm);
-  main.innerHTML = `<h1>Personal records</h1>` + (recs.length ? recs.map(r => `
-    <div class="row">
-      <b>${esc(r.name)}</b>
-      Est. max: ${toDisplay(r.e1rm, u)} ${u}
-      <div class="muted">Best set: ${toDisplay(r.weight, u)} ${u} × ${r.reps}</div>
+  main.innerHTML = `<h1>Personal records</h1>` + (recs.length ? `<p class="muted">Slide to find a percent of your max. Tap a lift to see its progress.</p>` + recs.map(r => `
+    <div class="card">
+      <button class="rec-head" data-open="${esc(r.name)}">
+        <span class="info">
+          <b>${esc(r.name)}</b>
+          Est. max: ${toDisplay(r.e1rm, u)} ${u}
+          <span class="muted" style="display:block">Best set: ${toDisplay(r.weight, u)} ${u} × ${r.reps}</span>
+        </span>
+        <span class="go">›</span>
+      </button>
+      ${sliderHTML(r.name.toLowerCase(), r.e1rm)}
     </div>`).join('') : `<p class="muted">Log a lift to see your records.</p>`);
 }
 
-function renderProgress() {
-  const u = state.unit, lifts = loadLifts();
-  const names = exerciseNames(lifts).filter(n => lifts.some(l => l.exercise.toLowerCase() === n.toLowerCase()));
-  if (!names.length) { main.innerHTML = `<h1>Progress</h1><p class="muted">Log a lift to see your progress.</p>`; return; }
-  if (!state.progressExercise || !names.some(n => n.toLowerCase() === state.progressExercise.toLowerCase())) {
-    state.progressExercise = lifts[0].exercise;
-  }
+function renderDetail() {
+  const u = state.unit, name = state.detail, key = name.toLowerCase();
+  const sets = loadLifts().filter(l => l.exercise.toLowerCase() === key);
+  if (!sets.length) { state.detail = null; renderRecords(); return; }
+  const rec = bestByExercise(sets)[key];
   const byDay = {};
-  lifts.filter(l => l.exercise.toLowerCase() === state.progressExercise.toLowerCase()).forEach(l => {
+  sets.forEach(l => {
     const d = new Date(l.date), k = d.toDateString(), e = estimate1RM(l.weight, l.reps);
     if (!byDay[k] || e > byDay[k].e) byDay[k] = { e, t: d.getTime(), label: (d.getMonth() + 1) + '/' + d.getDate() };
   });
   const pts = Object.values(byDay).sort((a, b) => a.t - b.t).slice(-12);
   const max = Math.max(...pts.map(p => p.e)), min = Math.min(...pts.map(p => p.e)), floor = min * 0.8;
-  const h = p => 20 + ((p.e - floor) / ((max - floor) || 1)) * 160;
+  const hgt = p => 20 + ((p.e - floor) / ((max - floor) || 1)) * 160;
   const change = pts.length > 1 ? pts[pts.length - 1].e - pts[0].e : 0;
   main.innerHTML = `
-    <h1>Progress</h1>
-    <label class="lbl" for="progSel">Exercise</label>
-    ${selectHTML('progSel', names, state.progressExercise)}
+    <button class="back" data-back="1">‹ Records</button>
+    <h1>${esc(rec.name)}</h1>
+    <div class="muted">Est. max: <b>${toDisplay(rec.e1rm, u)} ${u}</b> · Best set: ${toDisplay(rec.weight, u)} ${u} × ${rec.reps}</div>
+    ${sliderHTML(key, rec.e1rm)}
+    <h2>Progress</h2>
     <p class="muted">Best estimated max per session (last 12)</p>
     <div class="chart">${pts.map(p => `
       <div class="bar-col">
         <div class="bar-val">${Math.round(toDisplay(p.e, u))}</div>
-        <div class="bar" style="height:${h(p)}px"></div>
+        <div class="bar" style="height:${hgt(p)}px"></div>
         <div class="bar-lbl">${p.label}</div>
       </div>`).join('')}</div>
-    ${pts.length > 1 ? `<h2>${change >= 0 ? 'Up' : 'Down'} ${Math.abs(toDisplay(change, u))} ${u} since ${pts[0].label}</h2>` : ''}`;
-  document.getElementById('progSel').onchange = e => { state.progressExercise = e.target.value; render(); };
+    ${pts.length > 1 ? `<p><b>${change >= 0 ? 'Up' : 'Down'} ${Math.abs(toDisplay(change, u))} ${u}</b> since ${pts[0].label}</p>` : `<p class="muted">Log this lift on another day to see a trend.</p>`}
+    <h2>All sets (${sets.length})</h2>
+    ${sets.map(l => `
+      <div class="row">
+        ${toDisplay(l.weight, u)} ${u} × ${l.reps} (est. max ${toDisplay(estimate1RM(l.weight, l.reps), u)})
+        <div class="muted">${new Date(l.date).toLocaleDateString()}</div>
+      </div>`).join('')}`;
 }
 
 function renderSettings() {
@@ -365,8 +498,9 @@ setInterval(tick, 500);
 main.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (!b) return;
-  if (b.dataset.pick !== undefined) { state.exercise = b.dataset.pick; render(); }
-  else if (b.dataset.prog !== undefined) { state.progressExercise = b.dataset.prog; render(); }
+  if (b.dataset.q) { const box = b.closest('.pct'); updateSlider(box, parseInt(b.dataset.q, 10)); savePct(); }
+  else if (b.dataset.open !== undefined) { state.detail = b.dataset.open; main.scrollTop = 0; render(); }
+  else if (b.dataset.back) { state.detail = null; render(); }
   else if (b.dataset.rest !== undefined) { startRest(parseInt(b.dataset.rest, 10)); }
   else if (b.dataset.unit) { state.unit = b.dataset.unit; saveUnit(state.unit); state.weight = ''; render(); }
   else if (b.dataset.del) {
@@ -376,7 +510,7 @@ main.addEventListener('click', e => {
 
 function render() {
   renderNav();
-  ({ Log: renderLog, History: renderHistory, Records: renderRecords, Progress: renderProgress, Settings: renderSettings })[state.tab]();
+  ({ Log: renderLog, History: renderHistory, Records: renderRecords, Settings: renderSettings })[state.tab]();
   tick();
 }
 render();

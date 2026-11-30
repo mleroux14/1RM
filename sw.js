@@ -1,6 +1,6 @@
 // Saves the app on the phone so it opens without internet.
 // When you change the app, bump the version number below so phones pick up the new copy.
-const CACHE = 'lift-tracker-v2';
+const CACHE = 'lift-tracker-v3';
 const FILES = ['./', './index.html', './manifest.json', './icon-180.png', './icon-512.png'];
 
 self.addEventListener('install', event => {
